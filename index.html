@@ -78,6 +78,20 @@ button:disabled{opacity:.45;cursor:default}
 .mascotRow svg{flex:0 0 auto;filter:drop-shadow(3px 3px 0 rgba(20,16,31,.25))}
 .mascotRow .speech{background:#fff;border:2.5px solid var(--ink);border-radius:14px 14px 14px 3px;padding:8px 12px;font-weight:800;font-size:13.5px;line-height:1.35;box-shadow:3px 3px 0 var(--ink)}
 .hidden{display:none!important}
+.card button.cardClose{position:absolute;top:16px;right:12px;width:46px;height:46px;min-height:46px;padding:0;margin:0;border-radius:50%;font-size:20px;line-height:1;background:var(--red);color:#fff;z-index:2}
+#splash{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:14px;background:radial-gradient(circle at 50% 32%,#3a2260 0,#1b1230 58%,#0f0a20 100%);cursor:pointer;overflow:hidden;text-align:center;transition:opacity .32s ease}
+#splash::before{content:'';position:absolute;inset:0;background-image:radial-gradient(rgba(255,246,229,.14) 1.2px,transparent 1.3px);background-size:22px 22px;pointer-events:none}
+#splash.gone{opacity:0;pointer-events:none}
+.splashInner{position:relative;display:flex;flex-direction:column;align-items:center;gap:9px;max-width:min(620px,94%);max-height:100%}
+.splashBall{width:clamp(54px,14vmin,84px);height:clamp(54px,14vmin,84px);border-radius:50%;background:radial-gradient(circle at 34% 30%,#4a4a55,#101014 62%);border:3px solid var(--ink);box-shadow:5px 5px 0 rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;animation:splashBob 1.5s ease-in-out infinite alternate}
+.splashBall span{width:46%;height:46%;border-radius:50%;background:var(--paper);color:var(--ink);display:flex;align-items:center;justify-content:center;font-family:'M PLUS Rounded 1c',sans-serif;font-weight:800;font-size:clamp(20px,5vmin,32px)}
+@keyframes splashBob{from{transform:translateY(-4px) rotate(-4deg)}to{transform:translateY(5px) rotate(4deg)}}
+#splash h2{font-family:'M PLUS Rounded 1c',sans-serif;font-weight:800;font-size:clamp(27px,6.5vmin,48px);line-height:1.05;color:var(--paper);text-shadow:3px 3px 0 var(--ink)}
+#splash h2 .accent{color:var(--gold)}
+#splash p{font-weight:700;color:var(--cream);font-size:clamp(12px,2.6vmin,16px);line-height:1.35}
+#tapStart{margin-top:4px;background:var(--red);color:#fff;font-size:clamp(17px,3.6vmin,23px);padding:14px 34px;min-height:56px;animation:tapPulse .8s ease-in-out infinite alternate}
+@keyframes tapPulse{from{transform:scale(1)}to{transform:scale(1.06) rotate(-.6deg)}}
+@media (prefers-reduced-motion:reduce){.splashBall,#tapStart{animation:none}}
 #toast{position:absolute;left:50%;bottom:14px;transform:translateX(-50%) rotate(-1deg);background:var(--paper);color:var(--ink);border:2.5px solid var(--ink);box-shadow:3px 3px 0 var(--ink);padding:8px 18px;border-radius:4px 14px 4px 14px;font-weight:800;font-size:14px;z-index:7;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
 @media (max-height:520px), (orientation:portrait) and (max-width:900px){.card{padding:12px 16px}.card h2{font-size:20px}.card p{font-size:12px;margin-bottom:7px}.card input,.card select{padding:9px;margin-bottom:7px}.card button{padding:9px;margin-bottom:7px;min-height:42px}.mascotRow{margin-bottom:2px}.mascotRow svg{width:42px;height:42px}.mascotRow .speech{font-size:11.5px;padding:5px 8px}}
 @media (max-width:700px){#side{flex-basis:76px}#spinPad{width:50px;height:50px}header{padding:4px 7px;gap:6px}}
@@ -154,6 +168,14 @@ button:disabled{opacity:.45;cursor:default}
           <p id="waitMsg">Menunggu lawan bergabung…</p>
           <button id="cancelBtn" class="btn-plain">Batal</button>
         </div>
+        <div class="card hidden" id="pauseMenu" role="dialog" aria-label="Menu permainan">
+          <button id="pauseCloseBtn" class="cardClose" aria-label="Tutup menu, kembali main">✕</button>
+          <h2>Menu</h2>
+          <p>Permainan dijeda di sini. Balik main kapan aja.</p>
+          <button id="resumeBtn" class="btn-red">← Kembali Main</button>
+          <button id="pauseFullscreenBtn" class="btn-gold">Fullscreen / Landscape</button>
+          <button id="pauseLobbyBtn" class="btn-plain">Keluar ke Lobby</button>
+        </div>
         <div class="card hidden" id="gameover">
           <h2 id="winTitle">Menang!</h2>
           <p id="winMsg"></p>
@@ -170,6 +192,14 @@ button:disabled{opacity:.45;cursor:default}
       <button id="shootBtn">TEMBAK</button>
     </div>
   </main>
+  <div id="splash" role="button" tabindex="0" aria-label="Tap untuk mulai, masuk fullscreen landscape">
+    <div class="splashInner">
+      <div class="splashBall" aria-hidden="true"><span>8</span></div>
+      <h2>8 Ball Pool <span class="accent">Online</span></h2>
+      <p>Lawan teman pakai invite code, atau lawan bot AI.<br>Sekali tap langsung fullscreen landscape.</p>
+      <button id="tapStart" type="button">▶ Tap untuk Mulai</button>
+    </div>
+  </div>
 </div>
 <script>
 'use strict';
@@ -628,8 +658,11 @@ function initThree(){
   renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
   renderer.outputEncoding=THREE.sRGBEncoding;
   scene=new THREE.Scene();scene.fog=new THREE.Fog(0x1b1230,16,30);
-  camera=new THREE.PerspectiveCamera(41,2,0.1,60);
-  camera.position.set(0,6.55,4.35);camera.lookAt(0,-0.2,0.1);
+  // Kamera tegak lurus top-down seperti POV 2D lama: ortografik dari atas,
+  // meja tetap 3D (bola, bayangan, rail) tanpa distorsi perspektif miring.
+  camera=new THREE.OrthographicCamera(-5.72,5.72,2.86,-2.86,0.1,60);
+  camera.up.set(0,0,-1);
+  camera.position.set(0,12,0);camera.lookAt(0,0,0);
   scene.add(new THREE.HemisphereLight(0xfff2d8,0x2a1a3e,0.5));
   const key=new THREE.DirectionalLight(0xffe6b8,0.78);
   key.position.set(2.5,8,2);key.castShadow=true;
@@ -684,17 +717,7 @@ function initThree(){
     const rim=new THREE.Mesh(new THREE.TorusGeometry(0.25,0.035,10,28),brass);
     rim.rotation.x=Math.PI/2;rim.position.set(wx(qx),0.13,wz(qy));rim.castShadow=true;scene.add(rim);
   }
-  // lampu gantung anime pool hall
-  for(const lx of[-2.7,0,2.7]){
-    const cord=new THREE.Mesh(new THREE.CylinderGeometry(0.016,0.016,2.4,6),ink);
-    cord.position.set(lx,4.8,-0.55);scene.add(cord);
-    const shade=new THREE.Mesh(new THREE.ConeGeometry(0.44,0.42,24,1,true),toon(0x0e7c66));
-    shade.position.set(lx,3.55,-0.55);shade.castShadow=true;scene.add(shade);
-    const rim=new THREE.Mesh(new THREE.TorusGeometry(0.44,0.028,8,28),brass);
-    rim.rotation.x=Math.PI/2;rim.position.set(lx,3.35,-0.55);scene.add(rim);
-    const bulb=new THREE.Mesh(new THREE.SphereGeometry(0.13,14,12),new THREE.MeshBasicMaterial({color:0xffe9a8}));
-    bulb.position.set(lx,3.4,-0.55);scene.add(bulb);
-  }
+  // (lampu gantung dihilangkan: kamera top-down, lampu di atas meja akan menutupi pandangan)
   // bola + outline tinta
   const ballGeo=new THREE.SphereGeometry(R*S,30,22);
   const outGeo=new THREE.SphereGeometry(R*S*1.05,20,14);
@@ -916,7 +939,7 @@ function updateHUD(){
 }
 let toastTimer=null;
 function toast(t){const el=$('toast');el.textContent=t;el.style.opacity=1;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.style.opacity=0,2600);}
-function showCard(id){$('overlay').classList.remove('hidden');for(const c of['lobby','waiting','gameover'])$(c).classList.toggle('hidden',c!==id);}
+function showCard(id){$('overlay').classList.remove('hidden');for(const c of['lobby','waiting','pauseMenu','gameover'])$(c).classList.toggle('hidden',c!==id);}
 function hideOverlay(){$('overlay').classList.add('hidden');}
 $('botBtn').onclick=()=>{initAudio();goFullscreen();cleanupPeer();mode='bot';myIndex=0;botDiff=+$('diffSel').value;
   newGame([myName(),['Bot Mudah','Bot Sedang','Bot Sulit'][botDiff]]);hideOverlay();fxWipe();toast('Kamu break duluan!');};
@@ -924,8 +947,33 @@ $('createBtn').onclick=()=>{initAudio();goFullscreen();createRoom();};
 $('joinBtn').onclick=()=>{initAudio();goFullscreen();joinRoom();};
 $('copyBtn').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(roomCode);toast('Code disalin: '+roomCode);};
 $('cancelBtn').onclick=()=>{cleanupPeer();showCard('lobby');};
-$('menuBtn').onclick=()=>showCard('lobby');
-$('toLobbyBtn').onclick=()=>showCard('lobby');
+$('menuBtn').onclick=()=>{
+  if(mode&&$('overlay').classList.contains('hidden'))showCard('pauseMenu');
+  else if(!mode)showCard('lobby');
+};
+$('resumeBtn').onclick=()=>hideOverlay();
+$('pauseCloseBtn').onclick=()=>hideOverlay();
+$('pauseFullscreenBtn').onclick=()=>{goFullscreen();};
+$('pauseLobbyBtn').onclick=()=>{cleanupPeer();mode=null;remoteAim=null;showCard('lobby');};
+$('overlay').addEventListener('pointerdown',e=>{
+  if(e.target===$('overlay')&&!$('pauseMenu').classList.contains('hidden'))hideOverlay();
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!$('pauseMenu').classList.contains('hidden'))hideOverlay();
+});
+let splashDone=false;
+function dismissSplash(){
+  if(splashDone)return;splashDone=true;
+  initAudio();goFullscreen();
+  const sp=$('splash');sp.classList.add('gone');
+  setTimeout(()=>{sp.remove();fitViewport();},360);
+  fitViewport();setTimeout(fitViewport,350);
+}
+$('splash').addEventListener('click',dismissSplash);
+$('splash').addEventListener('keydown',e=>{
+  if(e.key==='Enter'||e.key===' '){e.preventDefault();dismissSplash();}
+});
+$('toLobbyBtn').onclick=()=>{cleanupPeer();mode=null;remoteAim=null;showCard('lobby');};
 $('rematchBtn').onclick=()=>{
   if(mode==='online'){if(conn&&conn.open)conn.send({t:'rematch'});newGame(G.names);hideOverlay();}
   else{newGame(G.names);hideOverlay();}
