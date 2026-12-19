@@ -7,11 +7,11 @@
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;overflow:hidden;background:#0b1020;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#eef2ff}
-#rotateWrap{position:fixed;inset:0;display:flex;flex-direction:column}
+html,body{height:100dvh;width:100dvw;overflow:hidden;position:fixed;inset:0;overscroll-behavior:none;touch-action:none;background:#0b1020;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#eef2ff}
+#rotateWrap{position:fixed;inset:0;width:var(--appW,100dvw);height:var(--appH,100dvh);display:flex;flex-direction:column;overflow:hidden}
 /* HP portrait: putar otomatis jadi landscape */
 @media (orientation:portrait) and (max-width:900px){
-  #rotateWrap{width:100vh;height:100vw;left:50%;top:50%;right:auto;bottom:auto;transform:translate(-50%,-50%) rotate(90deg);transform-origin:center}
+  #rotateWrap{width:var(--appH,100dvh);height:var(--appW,100dvw);left:50%;top:50%;right:auto;bottom:auto;transform:translate(-50%,-50%) rotate(90deg);transform-origin:center}
 }
 header{display:flex;align-items:center;gap:8px;padding:6px 12px;background:linear-gradient(90deg,#131a33,#1b2450);flex:0 0 auto;flex-wrap:nowrap;overflow:hidden}
 header h1{font-size:clamp(14px,2.2vw,22px);white-space:nowrap}
@@ -20,11 +20,11 @@ header h1{font-size:clamp(14px,2.2vw,22px);white-space:nowrap}
 .player .nm{font-weight:700;font-size:clamp(12px,1.8vw,17px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .player .grp{font-size:clamp(10px,1.4vw,13px);opacity:.85}
 #msg{flex:2;min-width:0;text-align:center;font-size:clamp(11px,1.7vw,16px);color:#ffd166;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-main{flex:1;display:flex;min-height:0}
+main{flex:1;display:flex;min-height:0;min-width:0;overflow:hidden}
 #stage{flex:1;position:relative;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,#16204a,#0b1020 75%);min-width:0}
 canvas#game{max-width:100%;max-height:100%;touch-action:none;border-radius:8px;box-shadow:0 18px 50px rgba(0,0,0,.6)}
-#side{flex:0 0 clamp(86px,13vw,150px);display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 6px;background:#101736}
-#powerWrap{flex:1;width:26px;background:rgba(255,255,255,.1);border-radius:13px;position:relative;overflow:hidden;min-height:60px}
+#side{flex:0 0 clamp(72px,11vw,130px);display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 6px;background:#101736;min-height:0;overflow:hidden}
+#powerWrap{flex:1 1 auto;width:26px;background:rgba(255,255,255,.1);border-radius:13px;position:relative;overflow:hidden;min-height:28px}
 #powerFill{position:absolute;bottom:0;left:0;right:0;height:0%;background:linear-gradient(to top,#2ecc71,#f1c40f,#e74c3c)}
 button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:12px 14px;background:#2b3a8f;color:#fff;cursor:pointer;min-height:48px}
 button:active{transform:scale(.97)}
@@ -44,7 +44,22 @@ button:disabled{opacity:.45;cursor:default}
 .hidden{display:none!important}
 #toast{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:rgba(0,0,0,.8);padding:8px 16px;border-radius:20px;font-size:14px;z-index:6;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
 @media (max-height:520px), (orientation:portrait) and (max-width:900px){.card{padding:12px 16px}.card h2{font-size:19px}.card p{font-size:12px;margin-bottom:7px}.card input,.card select{padding:9px;margin-bottom:7px}.card button{padding:9px;margin-bottom:7px;min-height:42px}}
-@media (max-width:700px){#side{flex-basis:78px}#spinPad{width:52px;height:52px}header{padding:4px 6px;gap:5px}}
+@media (max-width:700px){#side{flex-basis:72px}#spinPad{width:48px;height:48px}header{padding:4px 6px;gap:5px}}
+/* Layar landscape pendek (HP): header+kontrol ringkas, semua muat tanpa kepotong */
+@media (max-height:520px){
+  header{padding:3px 8px;gap:6px}
+  header h1{display:none}
+  .player{padding:2px 8px;border-radius:8px}
+  .player .nm{font-size:13px;line-height:1.15}
+  .player .grp{font-size:10px;line-height:1.15}
+  #msg{font-size:12px}
+  #menuBtn{min-height:34px!important;padding:5px 10px!important}
+  #side{flex-basis:74px;gap:4px;padding:6px 5px}
+  #spinPad{width:46px;height:46px}
+  #shootBtn{padding:11px 4px;font-size:14px;min-height:44px}
+  .lbl{font-size:9px;line-height:1.2}
+  #powerWrap{width:22px}
+}
 </style>
 </head>
 <body>
@@ -468,7 +483,25 @@ function fitCanvas(){
   const dpr=Math.min(2,window.devicePixelRatio||1);
   canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
 }
-window.addEventListener('resize',fitCanvas);
+function fitViewport(){
+  const vv=window.visualViewport;
+  const w=Math.round(vv?vv.width:window.innerWidth),h=Math.round(vv?vv.height:window.innerHeight);
+  document.documentElement.style.setProperty('--appW',w+'px');
+  document.documentElement.style.setProperty('--appH',h+'px');
+  requestAnimationFrame(fitCanvas);
+}
+window.addEventListener('resize',fitViewport);
+window.addEventListener('orientationchange',()=>{setTimeout(fitViewport,60);setTimeout(fitViewport,350);});
+document.addEventListener('fullscreenchange',()=>{setTimeout(fitViewport,60);setTimeout(fitViewport,350);});
+if(window.visualViewport)window.visualViewport.addEventListener('resize',fitViewport);
+async function goFullscreen(){
+  try{
+    const el=document.documentElement;
+    if(!document.fullscreenElement&&el.requestFullscreen)await el.requestFullscreen({navigationUI:'hide'}).catch(()=>el.requestFullscreen());
+  }catch(e){}
+  try{if(screen.orientation&&screen.orientation.lock)await screen.orientation.lock('landscape');}catch(e){}
+  fitViewport();setTimeout(fitViewport,300);
+}
 function draw(alpha){
   // meja
   ctx.clearRect(0,0,W,H);
@@ -558,10 +591,10 @@ let toastTimer=null;
 function toast(t){const el=$('toast');el.textContent=t;el.style.opacity=1;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.style.opacity=0,2600);}
 function showCard(id){$('overlay').classList.remove('hidden');for(const c of['lobby','waiting','gameover'])$(c).classList.toggle('hidden',c!==id);}
 function hideOverlay(){$('overlay').classList.add('hidden');}
-$('botBtn').onclick=()=>{initAudio();cleanupPeer();mode='bot';myIndex=0;botDiff=+$('diffSel').value;
+$('botBtn').onclick=()=>{initAudio();goFullscreen();cleanupPeer();mode='bot';myIndex=0;botDiff=+$('diffSel').value;
   newGame([myName(),['Bot Mudah','Bot Sedang','Bot Sulit'][botDiff]]);hideOverlay();toast('Kamu break duluan!');};
-$('createBtn').onclick=()=>{initAudio();createRoom();};
-$('joinBtn').onclick=()=>{initAudio();joinRoom();};
+$('createBtn').onclick=()=>{initAudio();goFullscreen();createRoom();};
+$('joinBtn').onclick=()=>{initAudio();goFullscreen();joinRoom();};
 $('copyBtn').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(roomCode);toast('Code disalin: '+roomCode);};
 $('cancelBtn').onclick=()=>{cleanupPeer();showCard('lobby');};
 $('menuBtn').onclick=()=>showCard('lobby');
@@ -571,7 +604,7 @@ $('rematchBtn').onclick=()=>{
   else{newGame(G.names);hideOverlay();}
 };
 newGame(['Pemain 1','Bot']);
-fitCanvas();setTimeout(fitCanvas,300);
+fitViewport();setTimeout(fitViewport,300);
 requestAnimationFrame(frame);
 </script>
 </body>
