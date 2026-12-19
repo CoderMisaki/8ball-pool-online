@@ -1,7 +1,7 @@
 'use strict';
 /* ================= KONSTANTA & STATE ================= */
-const W=1000,H=500,R=13,TABLE={x:52,y:52,w:896,h:396}; // area main dalam cushion
-const POCKETS=[[52,52],[500,44],[948,52],[52,448],[500,456],[948,448]];
+const W=1000,H=572,R=13,TABLE={x:72,y:72,w:856,h:428}; // area main 856x428 = 2:1 standar, border 72px seragam semua sisi
+const POCKETS=[[72,72],[500,64],[928,72],[72,500],[500,508],[928,500]]; // 4 sudut di perpotongan cushion, 2 tengah simetris
 const COLORS={1:'#f7c948',2:'#2456c8',3:'#d63a2f',4:'#6c3483',5:'#e67e22',6:'#1e8449',7:'#7b241c',8:'#151515',9:'#f7c948',10:'#2456c8',11:'#d63a2f',12:'#6c3483',13:'#e67e22',14:'#1e8449',15:'#7b241c'};
 const canvas=document.getElementById('game');
 const $=id=>document.getElementById(id);
@@ -22,7 +22,7 @@ let lastAimSent=0,lastPlaceSent=0;
    untuk mendeteksi state yang dimanipulasi. Fungsi murni di bawah diuji
    terpisah (tes eksploitasi) tanpa DOM. */
 /*SEC-VALIDATORS-BEGIN*/
-const SEC_TABLE={x:52,y:52,w:896,h:396},SEC_R=13;
+const SEC_TABLE={x:72,y:72,w:856,h:428},SEC_R=13;
 function secIsNum(v){return typeof v==='number'&&Number.isFinite(v);}
 function secSanitizeName(v){
   if(typeof v!=='string')return null;
@@ -102,9 +102,9 @@ function secRateLimiter(maxPerSec){
 /*SEC-VALIDATORS-END*/
 
 function rack(){
-  balls=[{id:0,x:250,y:250,vx:0,vy:0,px:250,py:250,alive:true}];
+  balls=[{id:0,x:286,y:286,vx:0,vy:0,px:286,py:286,alive:true}];
   const order=[1,9,2,8,10,3,11,4,14,5,13,6,15,7,12];
-  let i=0;const ax=700,ay=250,dx=R*2*0.87,dy=R*2+0.6;
+  let i=0;const ax=714,ay=286,dx=R*2*0.87,dy=R*2+0.6;
   for(let col=0;col<5;col++)for(let row=0;row<=col;row++){
     const id=order[i++],x=ax+col*dx,y=ay+(row-col/2)*dy;
     balls.push({id,x,y,vx:0,vy:0,px:x,py:y,alive:true});
@@ -117,7 +117,7 @@ function newGame(names){
   updateHUD();
 }
 const cue=()=>balls[0];
-const groupOf=id=>id===8?'eight':(id<8?'solid':'stripe');
+const groupOf=id=>id===0?'cue':id===8?'eight':(id<8?'solid':'stripe');
 const remaining=g=>balls.filter(b=>b.alive&&groupOf(b.id)===g).length;
 function cleared(p){const g=G.groups[p];return g&&remaining(g)===0;}
 
@@ -202,6 +202,7 @@ function pocketBall(b){
   spawnBurst(px,py,b.id===8?70:42,b.id===8?0xe63946:0xf4b942);fxBurst(px,py);
   if(b.id!==0)fxWord(b.id===8?'FINISH!':'BANG!',px,py-46,b.id===8?46:38,b.id===8?'#ff8fab':'#ffe9bd');
   if(shot){shot.pocketed.push(b.id);if(b.id===0)shot.scratch=true;}
+  if(G)updateHUD();
   playPocket();
 }
 
@@ -222,27 +223,39 @@ function settleShot(){
   const p=s.player,opp=1-p;
   const pocketed=s.pocketed.filter(id=>id!==0);
   const eight=pocketed.includes(8);
-  // assignment grup
-  if(G.open&&!s.wasBreak){
-    const first=pocketed.find(id=>id!==8);
-    if(first!==undefined){G.groups[p]=groupOf(first);G.groups[opp]=groupOf(first)==='solid'?'stripe':'solid';G.open=false;}
-  }
-  // foul
+  // --- foul dinilai dari keadaan SEBELUM tembakan ini ---
   let foul=null;
   if(s.scratch)foul='Scratch! Bola putih masuk.';
   else if(s.firstContact===null)foul='Tidak kena bola apa pun.';
-  else if(!s.wasOpen&&G.groups[p]){
+  else{
     const fc=groupOf(s.firstContact);
-    const legal=s.clearedBefore?fc==='eight':fc===G.groups[p];
-    if(!legal)foul='Kontak pertama salah bola.';
+    if(s.wasOpen){ if(fc==='eight'&&!s.wasBreak)foul='Kontak pertama bola 8 saat meja terbuka.'; }
+    else if(G.groups[p]){
+      const legal=s.clearedBefore?fc==='eight':fc===G.groups[p];
+      if(!legal)foul='Kontak pertama salah bola.';
+    }
   }
   if(!foul&&pocketed.length===0&&!s.railAfter&&!s.wasBreak)foul='Tidak ada bola kena rel setelah kontak.';
-  // bola 8
+  // --- bola 8: menang hanya bila grup sudah habis SEBELUM tembakan dan tanpa foul ---
   if(eight){
-    const win=s.clearedBefore&&!s.scratch;
+    const win=s.clearedBefore&&!foul;
     G.winner=win?p:opp;
-    G.msg=win?`${G.names[p]} memasukkan bola 8 — menang!`:`${G.names[p]} memasukkan bola 8 terlalu awal / scratch — ${G.names[opp]} menang!`;
+    G.msg=win?`${G.names[p]} memasukkan bola 8 — menang!`
+      :s.clearedBefore?`Foul saat bola 8 (${foul}) — ${G.names[opp]} menang!`
+      :`${G.names[p]} memasukkan bola 8 sebelum grupnya habis — ${G.names[opp]} menang!`;
+    G.breakShot=false;
     finishGame();afterSettleSync();return;
+  }
+  // --- meja terbuka: bola pertama yang masuk SECARA SAH (bukan break, tanpa foul)
+  //     menentukan grup penembak; lawan otomatis grup satunya ---
+  let assigned=null;
+  if(G.open&&!s.wasBreak&&!foul){
+    const first=pocketed.find(id=>id!==8);
+    if(first!==undefined){
+      G.groups[p]=groupOf(first);
+      G.groups[opp]=G.groups[p]==='solid'?'stripe':'solid';
+      G.open=false;assigned=G.groups[p];
+    }
   }
   const ownPocketed=G.open?pocketed.length>0:pocketed.some(id=>groupOf(id)===G.groups[p]);
   G.breakShot=false;
@@ -250,7 +263,10 @@ function settleShot(){
     G.turn=opp;G.ballInHand=true;respawnCue();
     G.msg=`Foul: ${foul} ${G.names[opp]} ball-in-hand.`;
   }else if(ownPocketed){
-    G.msg=`${G.names[p]} masuk! Giliran lagi.`;
+    G.msg=assigned
+      ?`${G.names[p]} dapat ${assigned==='solid'?'Solid (1–7)':'Stripe (9–15)'}! Masuk, giliran lagi.`
+      :cleared(p)?`${G.names[p]} masuk! Grup habis — target bola 8.`
+      :`${G.names[p]} masuk! Giliran lagi.`;
   }else{
     G.turn=opp;G.msg=`Giliran ${G.names[opp]}.`;
   }
@@ -259,9 +275,9 @@ function settleShot(){
 }
 function respawnCue(){
   const c=cue();c.alive=true;c.vx=c.vy=0;
-  let x=250,y=250;
+  let x=286,y=286;
   outer:for(let dx=0;dx<300;dx+=14)for(const dy of[0,-30,30,-60,60]){
-    x=250+dx;y=250+dy;
+    x=286+dx;y=286+dy;
     if(!balls.some(b=>b.alive&&b.id!==0&&Math.hypot(b.x-x,b.y-y)<2*R+2))break outer;
   }
   c.x=c.px=x;c.y=c.py=y;
@@ -479,7 +495,7 @@ function canvasPos(e){
     const rc=new THREE.Raycaster();rc.setFromCamera({x:nx,y:ny},camera);
     const plane=new THREE.Plane(new THREE.Vector3(0,1,0),0);
     const hit=new THREE.Vector3();
-    if(rc.ray.intersectPlane(plane,hit))return{x:hit.x/S+500,y:hit.z/S+250};
+    if(rc.ray.intersectPlane(plane,hit))return{x:hit.x/S+500,y:hit.z/S+286};
   }
   return{x:(nx+1)/2*W,y:(1-ny)/2*H};
 }
@@ -559,7 +575,7 @@ function playPocket(){if(!AC)return;const o=AC.createOscillator(),g=AC.createGai
    outline tinta di bola, lampu gantung, halftone backdrop.
    Fisika tetap 2D fixed-timestep; 3D hanya membaca posisi terinterpolasi. */
 const S=0.01; // px game -> unit dunia
-const wx=x=>(x-500)*S, wz=y=>(y-250)*S;
+const wx=x=>(x-500)*S, wz=y=>(y-286)*S;
 let renderer=null,scene=null,camera=null,ballMeshes={},cueStick=null,aimLine=null,ghostRing=null,chargeRing=null;
 let sparkles=[],particles=null,particleData=[];
 let quality={pr:Math.min(2,window.devicePixelRatio||1),shadow:true};
@@ -580,10 +596,10 @@ function feltTexture(){
   const rg=g.createRadialGradient(512,256,60,512,256,640);rg.addColorStop(0,'rgba(255,240,190,.14)');rg.addColorStop(1,'rgba(0,30,20,.20)');
   g.fillStyle=rg;g.fillRect(0,0,1024,512);
   g.strokeStyle='rgba(255,246,229,.55)';g.lineWidth=3;
-  g.beginPath();g.moveTo(256,26);g.lineTo(256,486);g.stroke();
-  g.beginPath();g.arc(256,256,82,-Math.PI/2,Math.PI/2);g.stroke();
-  g.fillStyle='rgba(255,246,229,.8)';g.beginPath();g.arc(256,256,5,0,7);g.fill();
-  g.beginPath();g.arc(716,256,5,0,7);g.fill();
+  g.beginPath();g.moveTo(271,26);g.lineTo(271,486);g.stroke();
+  g.beginPath();g.ellipse(271,256,110,105,-0,-Math.PI/2,Math.PI/2);g.stroke();
+  g.fillStyle='rgba(255,246,229,.8)';g.beginPath();g.arc(271,256,5,0,7);g.fill();
+  g.beginPath();g.arc(753,256,5,0,7);g.fill();
   // bintang anime samar di tengah
   g.save();g.translate(512,256);g.fillStyle='rgba(244,185,66,.13)';
   g.beginPath();for(let i=0;i<8;i++){const a=i*Math.PI/4,r=i%2?26:86;g.lineTo(Math.cos(a)*r,Math.sin(a)*r);}g.closePath();g.fill();g.restore();
@@ -645,7 +661,7 @@ function initThree(){
   scene=new THREE.Scene();scene.fog=new THREE.Fog(0x1b1230,16,30);
   // Kamera tegak lurus top-down seperti POV 2D lama: ortografik dari atas,
   // meja tetap 3D (bola, bayangan, rail) tanpa distorsi perspektif miring.
-  camera=new THREE.OrthographicCamera(-5.72,5.72,2.86,-2.86,0.1,60);
+  camera=new THREE.OrthographicCamera(-5.25,5.25,3.003,-3.003,0.1,60);
   camera.up.set(0,0,-1);
   camera.position.set(0,12,0);camera.lookAt(0,0,0);
   scene.add(new THREE.HemisphereLight(0xfff2d8,0x2a1a3e,0.5));
@@ -663,44 +679,50 @@ function initThree(){
   const back=new THREE.Mesh(new THREE.PlaneGeometry(24,9),new THREE.MeshBasicMaterial({map:backdropTexture()}));
   back.position.set(0,2.6,-6.4);scene.add(back);
 
-  const wood=toon(0xffffff,woodTexture());
+  const woodTex=woodTexture();
+  const wood=toon(0xffffff,woodTex);
+  const woodTexV=woodTex.clone();woodTexV.center.set(0.5,0.5);woodTexV.rotation=Math.PI/2;woodTexV.needsUpdate=true;
+  const woodV=toon(0xffffff,woodTexV); // urat kayu rail pendek searah rail
   const woodDark=toon(0x4a2410);
   const brass=new THREE.MeshStandardMaterial({color:0xf4b942,roughness:0.32,metalness:0.85});
-  const ink=new THREE.MeshBasicMaterial({color:0x14101f});
-  // felt (permukaan main y=0)
-  const felt=box(9.34,0.2,4.34,toon(0x3f8f66,feltTexture()),0,-0.1,0);felt.castShadow=false;
-  // cushion: 6 segmen
-  const cushMat=toon(0x065c3d);
-  const segL=4.06,segS=1.78;
-  for(const zs of[-1,1])for(const xs of[-1,1]){
-    box(segL,0.24,0.3,cushMat,xs*2.24,0.1,zs*2.13);
-  }
-  for(const xs of[-1,1])box(0.3,0.24,segS*2,cushMat,xs*4.63,0.1,0);
-  // rail kayu
-  for(const zs of[-1,1])box(10.15,0.34,0.52,wood,0,0.05,zs*2.52);
-  for(const xs of[-1,1])box(0.52,0.34,4.55,wood,xs*4.93,0.05,0);
-  // trim brass + diamond sights
-  for(const zs of[-1,1])box(10.15,0.05,0.06,brass,0,0.24,zs*2.28);
-  for(const xs of[-1,1])box(0.06,0.05,4.55,brass,xs*4.7,0.24,0);
+  /* Geometri meja simetris presisi (unit dunia, S=0.01):
+     area main setengah 4.28 x 2.14 (856x428px = 2:1), cushion tebal 0.26,
+     rail kayu lebar 0.46 seragam semua sisi, luar meja 10.00 x 5.72 persis. */
+  const PW=4.28,PH=2.14,CT=0.26,RT=0.46;
+  const felt=box(2*(PW+CT),0.2,2*(PH+CT),toon(0x3f8f66,feltTexture()),0,-0.1,0);felt.castShadow=false;
+  // cushion: 6 segmen sama panjang 3.68, celah pocket seragam 0.30 dari pusat pocket
+  const cushMat=toon(0x03331f); // diselaraskan dgn tone felt ter-render
+  const segLen=PW-0.30-0.30; // dari celah pocket tengah (0.30) s.d. celah pocket sudut (PW-0.30)
+  for(const zs of[-1,1])for(const xs of[-1,1])
+    box(segLen,0.2,CT,cushMat,xs*(0.30+segLen/2),0.1,zs*(PH+CT/2));
+  for(const xs of[-1,1])
+    box(CT,0.2,2*(PH-0.30),cushMat,xs*(PW+CT/2),0.1,0);
+  // rail kayu: panjang penuh 10.00, pendek terjepit di antaranya — sudut rata persis
+  for(const zs of[-1,1])box(2*(PW+CT+RT),0.34,RT,wood,0,0.03,zs*(PH+CT+RT/2));
+  for(const xs of[-1,1])box(RT,0.34,2*(PH+CT),woodV,xs*(PW+CT+RT/2),0.03,0);
+  // trim brass di batas cushion/rail, membentuk persegi panjang tertutup
+  for(const zs of[-1,1])box(2*(PW+CT)+0.04,0.03,0.045,brass,0,0.205,zs*(PH+CT));
+  for(const xs of[-1,1])box(0.045,0.03,2*(PH+CT)+0.04,brass,xs*(PW+CT),0.205,0);
+  // diamond sight sejajar di garis tengah rail: jarak 1.07 (=1/8 panjang main)
   const sightGeo=new THREE.OctahedronGeometry(0.055);
-  for(const zs of[-1,1])for(let i=-3;i<=3;i++){if(!i)continue;
-    const s=new THREE.Mesh(sightGeo,brass);s.position.set(i*1.12,0.23,zs*2.52);s.scale.y=0.45;scene.add(s);}
-  for(const xs of[-1,1])for(const i of[-1,1]){
-    const s=new THREE.Mesh(sightGeo,brass);s.position.set(xs*4.93,0.23,i*1.0);s.scale.y=0.45;scene.add(s);}
-  // apron + kaki
-  box(9.7,0.55,4.7,woodDark,0,-0.48,0);
+  for(const zs of[-1,1])for(const i of[-3,-2,-1,1,2,3]){
+    const s=new THREE.Mesh(sightGeo,brass);s.position.set(i*1.07,0.21,zs*(PH+CT+RT/2));s.scale.y=0.45;scene.add(s);}
+  for(const xs of[-1,1])for(const i of[-1,0,1]){
+    const s=new THREE.Mesh(sightGeo,brass);s.position.set(xs*(PW+CT+RT/2),0.21,i*1.07);s.scale.y=0.45;scene.add(s);}
+  // apron + kaki simetris
+  box(9.6,0.5,5.32,woodDark,0,-0.45,0);
   for(const xs of[-1,1])for(const zs of[-1,1]){
     const leg=new THREE.Mesh(new THREE.CylinderGeometry(0.17,0.24,1.0,10),wood);
-    leg.position.set(xs*4.35,-1.05,zs*1.95);leg.castShadow=true;scene.add(leg);
+    leg.position.set(xs*4.3,-1.05,zs*2.3);leg.castShadow=true;scene.add(leg);
     const foot=new THREE.Mesh(new THREE.CylinderGeometry(0.27,0.27,0.09,14),brass);
-    foot.position.set(xs*4.35,-1.5,zs*1.95);scene.add(foot);
+    foot.position.set(xs*4.3,-1.5,zs*2.3);scene.add(foot);
   }
-  // pocket: lubang hitam + rim brass
+  // pocket: lubang hitam + rim brass, 6 titik simetris cermin dua sumbu
   for(const [qx,qy] of POCKETS){
-    const hole=new THREE.Mesh(new THREE.CylinderGeometry(0.245,0.2,0.3,24),new THREE.MeshBasicMaterial({color:0x05050a}));
+    const hole=new THREE.Mesh(new THREE.CylinderGeometry(0.24,0.19,0.3,24),new THREE.MeshBasicMaterial({color:0x05050a}));
     hole.position.set(wx(qx),0.02,wz(qy));scene.add(hole);
-    const rim=new THREE.Mesh(new THREE.TorusGeometry(0.25,0.035,10,28),brass);
-    rim.rotation.x=Math.PI/2;rim.position.set(wx(qx),0.13,wz(qy));rim.castShadow=true;scene.add(rim);
+    const rim=new THREE.Mesh(new THREE.TorusGeometry(0.25,0.03,10,28),brass);
+    rim.rotation.x=Math.PI/2;rim.position.set(wx(qx),0.19,wz(qy));rim.castShadow=true;scene.add(rim);
   }
   // (lampu gantung dihilangkan: kamera top-down, lampu di atas meja akan menutupi pandangan)
   // bola + outline tinta
@@ -912,11 +934,39 @@ function frame(now){
 }
 
 /* ================= UI ================= */
+function targetBalls(p){
+  // deretan bola yang harus dimasukkan pemain p saat ini
+  if(G.open)return null; // meja terbuka: belum ada grup
+  if(cleared(p))return[8];
+  const g=G.groups[p];
+  return balls.filter(b=>b.alive&&groupOf(b.id)===g).map(b=>b.id).sort((a,b)=>a-b);
+}
+function renderTargetBalls(el,p){
+  el.textContent='';
+  const ids=targetBalls(p);
+  if(ids===null){
+    const t=document.createElement('span');t.className='openTag';
+    t.textContent='— meja terbuka —';el.appendChild(t);return;
+  }
+  for(const id of ids){
+    const d=document.createElement('span');
+    d.className='miniBall'+(id===8?' eight':'');
+    d.title='Bola '+id;
+    if(id===8)d.style.background='radial-gradient(circle at 35% 30%,#4a4a55,#101014 65%)';
+    else if(id>8)d.style.background=`linear-gradient(to bottom,#fff8ea 22%,${COLORS[id]} 22%,${COLORS[id]} 78%,#fff8ea 78%)`;
+    else d.style.background=COLORS[id];
+    const n=document.createElement('span');n.textContent=id;d.appendChild(n);
+    el.appendChild(d);
+  }
+}
 function updateHUD(){
   if(!G)return;
   $('n0').textContent=G.names[0];$('n1').textContent=G.names[1];
-  const gl=p=>G.open?'Meja terbuka':(cleared(p)?'Bola 8':(G.groups[p]==='solid'?'Solid':'Stripe')+' · sisa '+remaining(G.groups[p]));
+  const gl=p=>G.open?'Meja terbuka — bola apa saja'
+    :cleared(p)?'Grup habis — target bola 8'
+    :(G.groups[p]==='solid'?'Solid (1–7)':'Stripe (9–15)')+' · sisa '+remaining(G.groups[p]);
   $('g0').textContent=gl(0);$('g1').textContent=gl(1);
+  renderTargetBalls($('b0'),0);renderTargetBalls($('b1'),1);
   $('p0').classList.toggle('active',G.turn===0&&G.winner===null);
   $('p1').classList.toggle('active',G.turn===1&&G.winner===null);
   $('msg').textContent=G.msg||('Giliran '+G.names[G.turn]+(G.ballInHand?' — seret bola putih':'' ));
