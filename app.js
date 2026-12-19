@@ -59,7 +59,7 @@ function secValidateAim(d){
 }
 function secValidateHello(d){
   if(!d||typeof d!=='object')return null;
-  return{name:secSanitizeName(d.name)||'Lawan'};
+  return{name:secSanitizeName(d.name)||'Lawan',avatar:secValidateAvatar(d.avatar)||'preset:0'};
 }
 function secValidateState(s){
   if(!s||typeof s!=='object'||Array.isArray(s))return null;
@@ -98,6 +98,68 @@ function secStateHash(balls,G){
 function secRateLimiter(maxPerSec){
   let hits=[];
   return now=>{hits=hits.filter(t=>now-t<1000);if(hits.length>=maxPerSec)return false;hits.push(now);return true;};
+}
+
+function secValidateAvatar(v){
+  if(typeof v!=='string')return null;
+  if(/^preset:[0-5]$/.test(v))return v;
+  if(v.length>24000)return null;
+  if(!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v))return null;
+  return v;
+}
+function secSanitizeChat(v){
+  if(typeof v!=='string')return null;
+  const t=v.replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,200);
+  return t||null;
+}
+function secValidateChat(d){
+  if(!d||typeof d!=='object'||Array.isArray(d))return null;
+  if(typeof d.id!=='string'||!/^[a-f0-9]{16}$/.test(d.id))return null;
+  const text=secSanitizeChat(d.text);if(!text)return null;
+  let replyTo=null;
+  if(d.replyTo!==undefined&&d.replyTo!==null){
+    const r=d.replyTo;
+    if(!r||typeof r!=='object'||typeof r.id!=='string'||!/^[a-f0-9]{16}$/.test(r.id))return null;
+    const rn=secSanitizeName(r.name),rt=secSanitizeChat(r.text);
+    if(!rn||!rt)return null;
+    replyTo={id:r.id,name:rn,text:rt.slice(0,120)};
+  }
+  return{id:d.id,text,replyTo};
+}
+function secValidatePresence(d){
+  if(!d||typeof d!=='object'||Array.isArray(d))return null;
+  if(typeof d.id!=='string'||!/^[a-f0-9]{16}$/.test(d.id))return null;
+  const name=secSanitizeName(d.name);if(!name)return null;
+  if(!['lobby','room','playing','offline'].includes(d.status))return null;
+  return{id:d.id,name,status:d.status};
+}
+function secValidateProfileMsg(d){
+  if(!d||typeof d!=='object'||Array.isArray(d))return null;
+  if(typeof d.id!=='string'||!/^[a-f0-9]{16}$/.test(d.id))return null;
+  const name=secSanitizeName(d.name);if(!name)return null;
+  return{id:d.id,name,avatar:secValidateAvatar(d.avatar)||'preset:0'};
+}
+function secValidateInvite(d){
+  if(!d||typeof d!=='object'||Array.isArray(d))return null;
+  if(typeof d.inviteId!=='string'||!/^[a-f0-9]{16}$/.test(d.inviteId))return null;
+  if(typeof d.from!=='string'||!/^[a-f0-9]{16}$/.test(d.from))return null;
+  const name=secSanitizeName(d.name);if(!name)return null;
+  if(typeof d.roomCode!=='string'||!/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(d.roomCode))return null;
+  return{inviteId:d.inviteId,from:d.from,name,avatar:secValidateAvatar(d.avatar)||'preset:0',roomCode:d.roomCode};
+}
+function secValidateInviteResponse(d){
+  if(!d||typeof d!=='object'||Array.isArray(d))return null;
+  if(typeof d.from!=='string'||!/^[a-f0-9]{16}$/.test(d.from))return null;
+  const name=secSanitizeName(d.name);if(!name)return null;
+  if(typeof d.accepted!=='boolean')return null;
+  const reason=['','busy','declined','timeout'].includes(d.reason)?d.reason:'';
+  return{from:d.from,name,accepted:d.accepted,reason};
+}
+// bidik relatif: seret untuk memutar, tap tidak mengubah arah.
+// dx,dy = delta gerakan layar (px). Portrait terotasi: sumbu efektif bertukar.
+function secAimDeltaAngle(dx,dy,portrait){
+  const eff=portrait?dy:dx;
+  return eff*0.0032;
 }
 /*SEC-VALIDATORS-END*/
 
@@ -390,14 +452,21 @@ function setupConn(c,role){ // role = peran saya: 'host' | 'guest'
       case 'hello':{ // hanya host, hanya sekali, sebelum mulai
         if(role!=='host'||started)return reject();
         const v=secValidateHello(d);if(!v)return reject();
-        started=true;G.names[1]=v.name;hideOverlay();updateHUD();toast(v.name+' bergabung!');
-        c.send({t:'start',seq:++stateSeq,s:serialize(),h:secStateHash(balls,G)});
+        started=true;G.names[1]=v.name;playerAvatars[1]=v.avatar;hideOverlay();updateHUD();toast(v.name+' bergabung!');
+        chatSystem(v.name+' bergabung ke room.');
+        c.send({t:'start',seq:++stateSeq,s:serialize(),h:secStateHash(balls,G),
+          hostAvatar:profile?profile.avatar:'preset:0'});
+        presencePublish();
         break;}
       case 'start':{ // hanya guest, hanya sekali
         if(role!=='guest'||started)return reject();
         const s=secValidateState(d.s);if(!s||!Number.isInteger(d.seq))return reject();
-        started=true;lastStateSeq=d.seq;applyState(s);hideOverlay();
+        started=true;lastStateSeq=d.seq;
+        playerAvatars[0]=secValidateAvatar(d.hostAvatar)||'preset:0';
+        applyState(s);hideOverlay();
         toast('Terhubung! Giliran '+G.names[G.turn]);
+        chatSystem('Terhubung dengan '+G.names[0]+'. Selamat main!');
+        presencePublish();
         break;}
       case 'shot':{
         const v=secValidateShot(d);if(!v)return reject();
@@ -440,6 +509,10 @@ function setupConn(c,role){ // role = peran saya: 'host' | 'guest'
         const p=secValidatePlace(d);if(!p)return reject();
         const cu=cue();cu.x=cu.px=p.x;cu.y=cu.py=p.y;
         break;}
+      case 'chat':{
+        if(!started)return reject();
+        receiveChat(d,G?G.names[senderIdx]:'Lawan',playerAvatars[senderIdx]);
+        break;}
       case 'rematch':{ // hanya setelah game selesai
         if(!started||!G||G.winner===null)return reject();
         newGame(G.names);hideOverlay();
@@ -458,9 +531,12 @@ function makeCode(){
 }
 function createRoom(){
   cleanupPeer();mode='online';myIndex=0;started=false;roomCode=makeCode();
+  playerAvatars=[profile?profile.avatar:'preset:0',null];chatReset();
   newGame([myName(),'Menunggu…']);
   peer=new Peer('izka8ball-'+roomCode,{debug:0});
-  peer.on('open',()=>{$('codeBig').textContent=roomCode;showCard('waiting');});
+  peer.on('open',()=>{$('codeBig').textContent=roomCode;showCard('waiting');presencePublish();
+    if(inviteTargetAfterRoom){const t=inviteTargetAfterRoom;inviteTargetAfterRoom=null;sendInvite(t);
+      toast('Undangan dikirim ke '+t.name);}});
   peer.on('connection',c=>{
     if(conn){try{c.close();}catch(e){}return;} // room penuh: peer ketiga ditolak
     setupConn(c,'host');
@@ -471,18 +547,19 @@ function joinRoom(){
   const code=$('codeIn').value.trim().toUpperCase();
   if(!/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(code)){$('lobbyMsg').textContent='Invite code harus 8 karakter.';return;}
   cleanupPeer();mode='online';myIndex=1;started=false;roomCode=code;
-  newGame(['Host',myName()]);
+  playerAvatars=[null,profile?profile.avatar:'preset:0'];chatReset();
+  newGame(['Host',myName()]);presencePublish();
   peer=new Peer(undefined,{debug:0});
   peer.on('connection',c=>{try{c.close();}catch(e){}}); // guest tidak menerima koneksi masuk
   peer.on('open',()=>{
     const c=peer.connect('izka8ball-'+code,{reliable:true});
     setupConn(c,'guest');
-    c.on('open',()=>{c.send({t:'hello',name:myName()});$('lobbyMsg').textContent='Terhubung, menunggu host…';});
+    c.on('open',()=>{c.send({t:'hello',name:myName(),avatar:profile?profile.avatar:'preset:0'});$('lobbyMsg').textContent='Terhubung, menunggu host…';});
   });
   peer.on('error',e=>{$('lobbyMsg').textContent='Gagal gabung: '+(e.type==='peer-unavailable'?'room tidak ditemukan':e.type);});
 }
-function cleanupPeer(){try{conn&&conn.close();}catch(e){}try{peer&&peer.destroy();}catch(e){}conn=null;peer=null;started=false;}
-const myName=()=>secSanitizeName($('nameIn').value)||'Pemain';
+function cleanupPeer(){try{conn&&conn.close();}catch(e){}try{peer&&peer.destroy();}catch(e){}conn=null;peer=null;started=false;if(typeof presencePublish==='function')setTimeout(presencePublish,50);}
+const myName=()=>(profile&&profile.name)||secSanitizeName($('nameIn').value)||'Pemain';
 
 /* ================= INPUT ================= */
 function canvasPos(e){
@@ -500,9 +577,22 @@ function canvasPos(e){
   return{x:(nx+1)/2*W,y:(1-ny)/2*H};
 }
 const myTurn=()=>G&&G.winner===null&&!anyMoving()&&(mode==='bot'?G.turn===0:G.turn===myIndex);
-let draggingCue=false;
+let draggingCue=false,aimDrag=null;
+function sendAimThrottled(){
+  const nowA=Date.now();
+  if(mode==='online'&&conn&&conn.open&&nowA-lastAimSent>33){lastAimSent=nowA;conn.send({t:'aim',angle:aimAngle});}
+}
+canvas.addEventListener('pointerdown',e=>{
+  initAudio();
+  if(!myTurn()||charging)return;
+  const p=canvasPos(e),c=cue();
+  if(G.ballInHand&&Math.hypot(p.x-c.x,p.y-c.y)<46){draggingCue=true;return;}
+  // mulai seret bidik relatif: tap biasa TIDAK mengubah arah
+  aimDrag={id:e.pointerId,lastX:e.clientX,lastY:e.clientY,moved:0};
+  try{canvas.setPointerCapture(e.pointerId);}catch(err){}
+});
 canvas.addEventListener('pointermove',e=>{
-  if(!myTurn())return;
+  if(!myTurn()||charging)return;
   const p=canvasPos(e),c=cue();
   if(G.ballInHand&&draggingCue){
     c.x=c.px=Math.max(TABLE.x+R,Math.min(TABLE.x+TABLE.w-R,p.x));
@@ -511,22 +601,28 @@ canvas.addEventListener('pointermove',e=>{
     if(mode==='online'&&conn&&conn.open&&nowP-lastPlaceSent>33){lastPlaceSent=nowP;conn.send({t:'place',x:c.x,y:c.y});}
     return;
   }
-  aimAngle=Math.atan2(p.y-c.y,p.x-c.x);
-  const nowA=Date.now();
-  if(mode==='online'&&conn&&conn.open&&nowA-lastAimSent>33){lastAimSent=nowA;conn.send({t:'aim',angle:aimAngle});}
+  if(aimDrag&&e.pointerId===aimDrag.id&&e.buttons){
+    const dx=e.clientX-aimDrag.lastX,dy=e.clientY-aimDrag.lastY;
+    aimDrag.lastX=e.clientX;aimDrag.lastY=e.clientY;
+    aimDrag.moved+=Math.abs(dx)+Math.abs(dy);
+    const portrait=window.matchMedia('(orientation:portrait) and (max-width:900px)').matches;
+    aimAngle+=secAimDeltaAngle(dx,dy,portrait);
+    sendAimThrottled();
+    return;
+  }
+  // mouse desktop tanpa tombol: bidik mengikuti kursor (bukan tap sentuh)
+  if(e.pointerType==='mouse'&&!e.buttons){
+    aimAngle=Math.atan2(p.y-c.y,p.x-c.x);
+    sendAimThrottled();
+  }
 });
-canvas.addEventListener('pointerdown',e=>{
-  initAudio();
-  if(!myTurn())return;
-  const p=canvasPos(e),c=cue();
-  if(G.ballInHand&&Math.hypot(p.x-c.x,p.y-c.y)<46)draggingCue=true;
-  else aimAngle=Math.atan2(p.y-c.y,p.x-c.x);
-});
-window.addEventListener('pointerup',()=>draggingCue=false);
+window.addEventListener('pointerup',()=>{draggingCue=false;aimDrag=null;});
+window.addEventListener('pointercancel',()=>{draggingCue=false;aimDrag=null;});
 document.addEventListener('keydown',e=>{
+  if(e.target&&/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
   if(!myTurn())return;
-  if(e.key==='ArrowLeft')aimAngle-=0.004;
-  if(e.key==='ArrowRight')aimAngle+=0.004;
+  if(e.key==='ArrowLeft'){aimAngle-=0.004;sendAimThrottled();}
+  if(e.key==='ArrowRight'){aimAngle+=0.004;sendAimThrottled();}
   if(e.key===' '&&!charging){e.preventDefault();startCharge();}
 });
 document.addEventListener('keyup',e=>{if(e.key===' ')releaseCharge();});
@@ -962,7 +1058,8 @@ function renderTargetBalls(el,p){
 function updateHUD(){
   if(!G)return;
   $('n0').textContent=G.names[0];$('n1').textContent=G.names[1];
-  const gl=p=>G.open?'Meja terbuka — bola apa saja'
+  $('av0').src=avatarSrc(playerAvatars[0]);$('av1').src=avatarSrc(playerAvatars[1]);
+  const gl=p=>G.open?'Meja terbuka'
     :cleared(p)?'Grup habis — target bola 8'
     :(G.groups[p]==='solid'?'Solid (1–7)':'Stripe (9–15)')+' · sisa '+remaining(G.groups[p]);
   $('g0').textContent=gl(0);$('g1').textContent=gl(1);
@@ -974,14 +1071,16 @@ function updateHUD(){
 }
 let toastTimer=null;
 function toast(t){const el=$('toast');el.textContent=t;el.style.opacity=1;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.style.opacity=0,2600);}
-function showCard(id){$('overlay').classList.remove('hidden');for(const c of['lobby','waiting','pauseMenu','gameover'])$(c).classList.toggle('hidden',c!==id);}
+function showCard(id){$('overlay').classList.remove('hidden');for(const c of['lobby','waiting','pauseMenu','gameover','profileSetup'])$(c).classList.toggle('hidden',c!==id);}
 function hideOverlay(){$('overlay').classList.add('hidden');}
 $('botBtn').onclick=()=>{initAudio();goFullscreen();cleanupPeer();mode='bot';myIndex=0;botDiff=+$('diffSel').value;
-  newGame([myName(),['Bot Mudah','Bot Sedang','Bot Sulit'][botDiff]]);hideOverlay();fxWipe();toast('Kamu break duluan!');};
+  playerAvatars=[profile?profile.avatar:'preset:0','preset:3'];chatReset();
+  newGame([myName(),['Bot Mudah','Bot Sedang','Bot Sulit'][botDiff]]);hideOverlay();fxWipe();toast('Kamu break duluan!');
+  chatSystem('Main lawan '+G.names[1]+'. Chat di sini, bot bisa balas!');presencePublish();};
 $('createBtn').onclick=()=>{initAudio();goFullscreen();createRoom();};
 $('joinBtn').onclick=()=>{initAudio();goFullscreen();joinRoom();};
 $('copyBtn').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(roomCode);toast('Code disalin: '+roomCode);};
-$('cancelBtn').onclick=()=>{cleanupPeer();showCard('lobby');};
+$('cancelBtn').onclick=()=>{cleanupPeer();mode=null;inviteTargetAfterRoom=null;showCard('lobby');presencePublish();};
 $('menuBtn').onclick=()=>{
   if(mode&&$('overlay').classList.contains('hidden'))showCard('pauseMenu');
   else if(!mode)showCard('lobby');
@@ -989,7 +1088,7 @@ $('menuBtn').onclick=()=>{
 $('resumeBtn').onclick=()=>hideOverlay();
 $('pauseCloseBtn').onclick=()=>hideOverlay();
 $('pauseFullscreenBtn').onclick=()=>{goFullscreen();};
-$('pauseLobbyBtn').onclick=()=>{cleanupPeer();mode=null;remoteAim=null;showCard('lobby');};
+$('pauseLobbyBtn').onclick=()=>{cleanupPeer();mode=null;remoteAim=null;showCard('lobby');presencePublish();renderOnlineList();};
 $('overlay').addEventListener('pointerdown',e=>{
   if(e.target===$('overlay')&&!$('pauseMenu').classList.contains('hidden'))hideOverlay();
 });
@@ -1000,6 +1099,8 @@ let splashDone=false;
 function dismissSplash(){
   if(splashDone)return;splashDone=true;
   initAudio();goFullscreen();
+  if(!profile)openProfileSetup(true);
+  else{presenceStart();}
   const sp=$('splash');sp.classList.add('gone');
   setTimeout(()=>{sp.remove();fitViewport();},360);
   fitViewport();setTimeout(fitViewport,350);
@@ -1008,12 +1109,430 @@ $('splash').addEventListener('click',dismissSplash);
 $('splash').addEventListener('keydown',e=>{
   if(e.key==='Enter'||e.key===' '){e.preventDefault();dismissSplash();}
 });
-$('toLobbyBtn').onclick=()=>{cleanupPeer();mode=null;remoteAim=null;showCard('lobby');};
+$('toLobbyBtn').onclick=()=>{cleanupPeer();mode=null;remoteAim=null;showCard('lobby');presencePublish();renderOnlineList();};
 $('rematchBtn').onclick=()=>{
   if(!G||G.winner===null)return;
   if(mode==='online'){if(conn&&conn.open)conn.send({t:'rematch'});newGame(G.names);hideOverlay();}
   else{newGame(G.names);hideOverlay();}
 };
+
+/* ================= PROFIL (nama + foto) =================
+   Disimpan lokal (localStorage). Foto dikompres kecil (<=~20KB) dan hanya
+   dikirim sebagai data-URL tervalidasi ketat; render selalu lewat <img src>
+   + textContent, tidak pernah innerHTML dari data peer. */
+const PROFILE_KEY='izka8ball-profile-v1';
+let profile=null; // {id,name,avatar} avatar = 'preset:N' | dataURL
+let playerAvatars=[null,null]; // avatar per indeks pemain di HUD
+const PRESET_COLORS=[['#fff6e5','#e63946'],['#ffe9bd','#0e7c66'],['#ffd6e0','#6c3483'],['#d6ecff','#2456c8'],['#e2ffd6','#e67e22'],['#2a1a3e','#f4b942']];
+function presetAvatarURI(i){
+  const[fur,hat]=PRESET_COLORS[i%PRESET_COLORS.length];
+  const ink=i===5?'#fff6e5':'#14101f';
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="${hat}"/><path d="M24 36 L18 12 L42 24 Z" fill="${fur}" stroke="#14101f" stroke-width="3.5" stroke-linejoin="round"/><path d="M76 36 L82 12 L58 24 Z" fill="${fur}" stroke="#14101f" stroke-width="3.5" stroke-linejoin="round"/><ellipse cx="50" cy="56" rx="33" ry="29" fill="${fur}" stroke="#14101f" stroke-width="3.5"/><path d="M31 34 Q50 23 69 34 L65 45 Q50 38 35 45 Z" fill="${hat}" stroke="#14101f" stroke-width="3"/><circle cx="50" cy="32" r="6" fill="#fff6e5" stroke="#14101f" stroke-width="2.5"/><text x="50" y="36" text-anchor="middle" font-size="9" font-weight="800" fill="#14101f" font-family="sans-serif">8</text><ellipse cx="38" cy="58" rx="4.4" ry="6.4" fill="${ink}"/><ellipse cx="62" cy="58" rx="4.4" ry="6.4" fill="${ink}"/><ellipse cx="28" cy="68" rx="6" ry="3.6" fill="#ff8fab" opacity=".8"/><ellipse cx="72" cy="68" rx="6" ry="3.6" fill="#ff8fab" opacity=".8"/><path d="M46 68 Q50 72 54 68" fill="none" stroke="${ink}" stroke-width="2.6" stroke-linecap="round"/></svg>`;
+  return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+}
+function avatarSrc(av){
+  if(typeof av==='string'&&/^preset:[0-5]$/.test(av))return presetAvatarURI(+av.slice(7));
+  const v=secValidateAvatar(av);return v||presetAvatarURI(0);
+}
+function randomHex(n){const b=new Uint8Array(n);crypto.getRandomValues(b);return[...b].map(x=>x.toString(16).padStart(2,'0')).join('');}
+function loadProfile(){
+  try{
+    const raw=localStorage.getItem(PROFILE_KEY);if(!raw)return null;
+    const p=JSON.parse(raw);
+    if(!p||typeof p!=='object')return null;
+    const name=secSanitizeName(p.name);if(!name)return null;
+    const avatar=(typeof p.avatar==='string'&&/^preset:[0-5]$/.test(p.avatar))?p.avatar:secValidateAvatar(p.avatar);
+    const id=(typeof p.id==='string'&&/^[a-f0-9]{16}$/.test(p.id))?p.id:randomHex(8);
+    return{id,name,avatar:avatar||'preset:0'};
+  }catch(e){return null;}
+}
+function saveProfile(){
+  try{localStorage.setItem(PROFILE_KEY,JSON.stringify(profile));}catch(e){}
+  $('nameIn').value=profile.name;
+  $('myAvatarImg').src=avatarSrc(profile.avatar);
+  presencePublishProfile();presencePublish();
+}
+let draftAvatar='preset:0';
+function openProfileSetup(first){
+  draftAvatar=profile?profile.avatar:'preset:0';
+  $('profileNameIn').value=profile?profile.name:($('nameIn').value||'');
+  $('profileSetupMsg').textContent=first
+    ?'Pertama kali main? Atur nama + foto profilmu. Pemain online lain akan melihatnya di lobby.'
+    :'Ganti nama atau foto profilmu. Pemain online lain akan melihatnya di lobby.';
+  renderPresetRow();$('profilePreview').src=avatarSrc(draftAvatar);
+  showCard('profileSetup');
+}
+function renderPresetRow(){
+  const row=$('presetRow');row.textContent='';
+  for(let i=0;i<6;i++){
+    const img=document.createElement('img');
+    img.src=presetAvatarURI(i);img.alt='Avatar bawaan '+(i+1);
+    img.className=draftAvatar==='preset:'+i?'sel':'';
+    img.onclick=()=>{draftAvatar='preset:'+i;$('profilePreview').src=avatarSrc(draftAvatar);renderPresetRow();};
+    row.appendChild(img);
+  }
+}
+$('editProfileBtn').onclick=()=>openProfileSetup(false);
+$('uploadPhotoBtn').onclick=()=>$('photoIn').click();
+$('photoIn').addEventListener('change',e=>{
+  const f=e.target.files&&e.target.files[0];e.target.value='';
+  if(!f)return;
+  if(!/^image\//.test(f.type)||f.size>8*1024*1024){toast('File harus gambar, maks 8MB');return;}
+  const url=URL.createObjectURL(f);const img=new Image();
+  img.onload=()=>{
+    URL.revokeObjectURL(url);
+    for(const[size,q]of[[96,.72],[80,.65],[64,.58],[48,.5]]){
+      const c=document.createElement('canvas');c.width=c.height=size;
+      const ctx=c.getContext('2d');const side=Math.min(img.naturalWidth,img.naturalHeight);
+      ctx.drawImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side,side,0,0,size,size);
+      const data=c.toDataURL('image/jpeg',q);
+      if(secValidateAvatar(data)){draftAvatar=data;$('profilePreview').src=data;renderPresetRow();return;}
+    }
+    toast('Foto gagal dikompres, coba foto lain');
+  };
+  img.onerror=()=>{URL.revokeObjectURL(url);toast('Foto tidak bisa dibaca');};
+  img.src=url;
+});
+$('saveProfileBtn').onclick=()=>{
+  const name=secSanitizeName($('profileNameIn').value);
+  if(!name){toast('Isi nama dulu ya');return;}
+  profile={id:profile?profile.id:randomHex(8),name,avatar:draftAvatar};
+  saveProfile();showCard('lobby');presenceStart();
+  toast('Profil tersimpan, '+name+'!');
+};
+
+/* ================= PRESENCE + INVITE (MQTT publik) =================
+   Lobby online tanpa server sendiri: broker MQTT publik gratis (EMQX,
+   fallback HiveMQ) hanya membawa presence + undangan. Gameplay tetap
+   PeerJS P2P. Semua pesan presence/invite TIDAK dipercaya: validasi
+   skema, rate limit, dedupe, anti-spam. Siapa pun bisa publish ke broker
+   publik, jadi identitas di sini hanya nama+foto tampilan, bukan akun. */
+const PRES_PREFIX='izka8ball/v1/';
+const PRES_BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+let presWs=null,presConnected=false,presBrokerIdx=0,presReconnectTimer=null,presPingTimer=null,presHeartbeatTimer=null;
+const onlinePlayers=new Map(); // id -> {id,name,avatar,status,seen}
+let pendingInvite=null,pendingInviteTimer=null; // undangan masuk yang sedang ditampilkan
+let inviteTargetAfterRoom=null; // pemain yang mau di-invite begitu room terbuka
+const inviteCooldown=new Map(),inviteSeen=new Set(),inviteBlockUntil=new Map(),inviteDeclineCount=new Map();
+const presLastSeenMsg=new Map();
+function myStatus(){return mode==='online'?(started?'playing':'room'):mode==='bot'?'playing':'lobby';}
+function mqttEncStr(s){const b=new TextEncoder().encode(s);return[b.length>>8,b.length&255,...b];}
+function mqttVarint(n){const o=[];do{let d=n%128;n=Math.floor(n/128);if(n>0)d|=128;o.push(d);}while(n>0);return o;}
+function mqttPkt(type,body){return new Uint8Array([type,...mqttVarint(body.length),...body]);}
+function mqttPublish(topic,payload,retain){
+  if(!presWs||presWs.readyState!==1)return false;
+  try{presWs.send(mqttPkt(0x30|(retain?1:0),[...mqttEncStr(topic),...new TextEncoder().encode(payload)]));return true;}
+  catch(e){return false;}
+}
+function presencePublish(){
+  if(!profile||!presConnected)return;
+  mqttPublish(PRES_PREFIX+'presence/'+profile.id,
+    JSON.stringify({id:profile.id,name:profile.name,status:myStatus(),ts:Date.now()}),true);
+}
+function presencePublishProfile(){
+  if(!profile||!presConnected)return;
+  mqttPublish(PRES_PREFIX+'profile/'+profile.id,
+    JSON.stringify({id:profile.id,name:profile.name,avatar:profile.avatar}),true);
+}
+function presenceStart(){
+  if(!profile||presWs)return;
+  const url=PRES_BROKERS[presBrokerIdx%PRES_BROKERS.length];
+  let ws;try{ws=new WebSocket(url,'mqtt');}catch(e){presenceScheduleReconnect();return;}
+  presWs=ws;ws.binaryType='arraybuffer';
+  const connectTimeout=setTimeout(()=>{if(presWs===ws&&!presConnected){try{ws.close();}catch(e){}}},12000);
+  ws.onopen=()=>{
+    const willTopic=PRES_PREFIX+'presence/'+profile.id;
+    const willPayload=JSON.stringify({id:profile.id,name:profile.name,status:'offline',ts:Date.now()});
+    const body=[...mqttEncStr('MQTT'),4,0x02|0x04|0x20,0,30,
+      ...mqttEncStr('izka8-'+profile.id+'-'+randomHex(3)),
+      ...mqttEncStr(willTopic),...mqttEncStr(willPayload)];
+    try{ws.send(mqttPkt(0x10,body));}catch(e){}
+  };
+  ws.onmessage=ev=>{
+    const buf=new Uint8Array(ev.data);if(buf.length<2)return;
+    const type=buf[0]>>4;
+    if(type===2){ // CONNACK
+      clearTimeout(connectTimeout);presConnected=true;
+      const subs=[PRES_PREFIX+'presence/+',PRES_PREFIX+'profile/+',PRES_PREFIX+'inbox/'+profile.id];
+      let body=[0,7];for(const t of subs)body.push(...mqttEncStr(t),0);
+      try{ws.send(mqttPkt(0x82,body));}catch(e){}
+      presencePublishProfile();presencePublish();renderOnlineList();
+      clearInterval(presPingTimer);clearInterval(presHeartbeatTimer);
+      presPingTimer=setInterval(()=>{try{ws.send(new Uint8Array([0xc0,0]));}catch(e){}},25000);
+      presHeartbeatTimer=setInterval(()=>{presencePublish();pruneOnline();},8000);
+    }else if(type===3){ // PUBLISH
+      const qos=(buf[0]>>1)&3;let i=1;
+      while(i<buf.length&&(buf[i]&128))i++;i++;
+      if(i+2>buf.length)return;
+      const tl=(buf[i]<<8)|buf[i+1];i+=2;
+      if(i+tl>buf.length)return;
+      const topic=new TextDecoder().decode(buf.slice(i,i+tl));i+=tl;
+      if(qos>0){const pid=buf.slice(i,i+2);i+=2;
+        if(qos===1){try{ws.send(mqttPkt(0x40,[pid[0],pid[1]]));}catch(e){}}}
+      const payload=new TextDecoder().decode(buf.slice(i));
+      if(payload.length>32768)return;
+      presenceHandle(topic,payload);
+    }
+  };
+  ws.onclose=()=>{
+    clearTimeout(connectTimeout);
+    if(presWs===ws){presWs=null;presConnected=false;clearInterval(presPingTimer);clearInterval(presHeartbeatTimer);}
+    renderOnlineList();presenceScheduleReconnect();
+  };
+  ws.onerror=()=>{try{ws.close();}catch(e){}};
+}
+function presenceScheduleReconnect(){
+  if(presReconnectTimer||!profile)return;
+  presBrokerIdx++;
+  presReconnectTimer=setTimeout(()=>{presReconnectTimer=null;presenceStart();},4000);
+}
+function pruneOnline(){
+  const now=Date.now();let changed=false;
+  for(const[id,p]of onlinePlayers)if(now-p.seen>22000){onlinePlayers.delete(id);changed=true;}
+  if(changed)renderOnlineList();
+}
+function presenceHandle(topic,payload){
+  let d;try{d=JSON.parse(payload);}catch(e){return;}
+  if(topic.startsWith(PRES_PREFIX+'presence/')){
+    const v=secValidatePresence(d);if(!v)return;
+    if(topic!==PRES_PREFIX+'presence/'+v.id)return; // id harus cocok topik
+    if(profile&&v.id===profile.id)return;
+    const now=Date.now();
+    if(now-(presLastSeenMsg.get(v.id)||0)<1500&&onlinePlayers.has(v.id))return; // anti-flood
+    presLastSeenMsg.set(v.id,now);
+    if(v.status==='offline'){if(onlinePlayers.delete(v.id))renderOnlineList();return;}
+    if(onlinePlayers.size>=100&&!onlinePlayers.has(v.id))return;
+    const prev=onlinePlayers.get(v.id)||{};
+    onlinePlayers.set(v.id,{...prev,...v,seen:now});
+    renderOnlineList();
+  }else if(topic.startsWith(PRES_PREFIX+'profile/')){
+    const v=secValidateProfileMsg(d);if(!v)return;
+    if(topic!==PRES_PREFIX+'profile/'+v.id)return;
+    if(profile&&v.id===profile.id)return;
+    const prev=onlinePlayers.get(v.id);
+    if(prev){prev.name=v.name;prev.avatar=v.avatar;renderOnlineList();}
+    else onlinePlayers.set(v.id,{id:v.id,name:v.name,avatar:v.avatar,status:'lobby',seen:0});
+  }else if(profile&&topic===PRES_PREFIX+'inbox/'+profile.id){
+    if(!d||typeof d!=='object')return;
+    if(d.type==='invite')handleInvite(d);
+    else if(d.type==='invite-response')handleInviteResponse(d);
+  }
+}
+function renderOnlineList(){
+  const list=$('onlineList');if(!list)return;
+  pruneSilent();
+  const players=[...onlinePlayers.values()].filter(p=>Date.now()-p.seen<=22000)
+    .sort((a,b)=>a.name.localeCompare(b.name));
+  $('presenceStatus').textContent=!profile?'Atur profil dulu untuk tampil online'
+    :!presConnected?'Menghubungkan ke lobby online…'
+    :(players.length+1)+' pemain online (termasuk kamu)';
+  list.textContent='';
+  if(!players.length){
+    const e=document.createElement('div');e.className='onlineEmpty';
+    e.textContent=presConnected?'Belum ada pemain lain online. Ajak teman buka link ini!':'Mencari pemain…';
+    list.appendChild(e);return;
+  }
+  for(const p of players){
+    const row=document.createElement('div');row.className='onlineRow';
+    const img=document.createElement('img');img.src=avatarSrc(p.avatar);img.alt='';
+    const mid=document.createElement('div');mid.className='onm';
+    const nm=document.createElement('div');nm.textContent=p.name;
+    const st=document.createElement('div');st.className='ost';
+    st.textContent=p.status==='playing'?'Sedang main':p.status==='room'?'Di room, menunggu lawan':'Di lobby';
+    mid.appendChild(nm);mid.appendChild(st);
+    const btn=document.createElement('button');btn.type='button';btn.textContent='Invite';
+    btn.disabled=p.status==='playing';
+    btn.onclick=()=>invitePlayer(p);
+    row.appendChild(img);row.appendChild(mid);row.appendChild(btn);
+    list.appendChild(row);
+  }
+}
+function pruneSilent(){const now=Date.now();for(const[id,p]of onlinePlayers)if(p.seen&&now-p.seen>22000)onlinePlayers.delete(id);}
+function invitePlayer(p){
+  if(!profile)return;
+  const now=Date.now();
+  if(now-(inviteCooldown.get(p.id)||0)<15000){toast('Tunggu sebentar sebelum invite '+p.name+' lagi');return;}
+  inviteCooldown.set(p.id,now);
+  if(mode==='online'&&roomCode&&peer&&!started){sendInvite(p);toast('Undangan dikirim ke '+p.name);return;}
+  inviteTargetAfterRoom=p;
+  initAudio();goFullscreen();createRoom();
+  toast('Membuat room untuk invite '+p.name+'…');
+}
+function sendInvite(p){
+  if(!profile||!roomCode)return;
+  mqttPublish(PRES_PREFIX+'inbox/'+p.id,JSON.stringify({
+    type:'invite',inviteId:randomHex(8),from:profile.id,name:profile.name,
+    avatar:profile.avatar,roomCode,ts:Date.now()}),false);
+}
+function handleInvite(d){
+  const v=secValidateInvite(d);if(!v||!profile||v.from===profile.id)return;
+  if(inviteSeen.has(v.inviteId))return;inviteSeen.add(v.inviteId);
+  if(inviteSeen.size>200)inviteSeen.clear();
+  const now=Date.now();
+  if(now<(inviteBlockUntil.get(v.from)||0))return;
+  if(now-(inviteCooldown.get('in:'+v.from)||0)<8000)return; // anti-spam masuk
+  inviteCooldown.set('in:'+v.from,now);
+  const busy=(mode&&started)||pendingInvite;
+  if(busy){sendInviteResponse(v,false,'busy');return;}
+  pendingInvite=v;
+  $('inviteAvatar').src=avatarSrc(v.avatar);
+  $('inviteTitle').textContent=v.name+' mengajak main!';
+  $('inviteText').textContent=v.name+' mengundangmu masuk room 8 ball. Terima? (30 dtk)';
+  $('inviteModal').classList.remove('hidden');
+  initAudio();playPocket();
+  clearTimeout(pendingInviteTimer);
+  pendingInviteTimer=setTimeout(()=>{if(pendingInvite===v)declineInvite('timeout');},30000);
+}
+function sendInviteResponse(v,accepted,reason){
+  if(!profile)return;
+  mqttPublish(PRES_PREFIX+'inbox/'+v.from,JSON.stringify({
+    type:'invite-response',inviteId:v.inviteId,from:profile.id,name:profile.name,
+    accepted:!!accepted,reason:reason||'',ts:Date.now()}),false);
+}
+function declineInvite(reason){
+  if(!pendingInvite)return;
+  const v=pendingInvite;pendingInvite=null;clearTimeout(pendingInviteTimer);
+  $('inviteModal').classList.add('hidden');
+  const n=(inviteDeclineCount.get(v.from)||0)+1;inviteDeclineCount.set(v.from,n);
+  if(n>=3)inviteBlockUntil.set(v.from,Date.now()+5*60*1000);
+  sendInviteResponse(v,false,reason);
+}
+$('inviteDeclineBtn').onclick=()=>declineInvite('declined');
+$('inviteAcceptBtn').onclick=()=>{
+  if(!pendingInvite)return;
+  const v=pendingInvite;pendingInvite=null;clearTimeout(pendingInviteTimer);
+  $('inviteModal').classList.add('hidden');
+  sendInviteResponse(v,true,'');
+  $('codeIn').value=v.roomCode;
+  initAudio();goFullscreen();joinRoom();
+};
+function handleInviteResponse(d){
+  const v=secValidateInviteResponse(d);if(!v||!profile||v.from===profile.id)return;
+  if(v.accepted)centerNotif(v.name+' menerima undanganmu!');
+  else centerNotif(v.name+(v.reason==='busy'?' sedang main, tidak bisa di-invite':' menolak undanganmu'));
+}
+let centerNotifTimer=null;
+function centerNotif(t){
+  const el=$('centerNotif');el.textContent=t;el.style.opacity=1;
+  clearTimeout(centerNotifTimer);
+  centerNotifTimer=setTimeout(()=>{el.style.opacity=0;},3200);
+}
+window.addEventListener('beforeunload',()=>{
+  if(profile&&presConnected)
+    mqttPublish(PRES_PREFIX+'presence/'+profile.id,
+      JSON.stringify({id:profile.id,name:profile.name,status:'offline',ts:Date.now()}),true);
+});
+
+/* ================= CHAT + REPLY ================= */
+let chatMsgs=new Map(),chatUnread=0,replyingTo=null,lastChatSentAt=0;
+const limitChatIn=secRateLimiter(4);
+function chatReset(){
+  chatMsgs=new Map();chatUnread=0;replyingTo=null;
+  $('chatMsgs').textContent='';updateChatBadge();updateReplyBar();
+}
+function updateChatBadge(){
+  const b=$('chatBadge');b.textContent=chatUnread>9?'9+':chatUnread;
+  b.classList.toggle('hidden',chatUnread===0);
+}
+function updateReplyBar(){
+  $('replyBar').classList.toggle('on',!!replyingTo);
+  if(replyingTo)$('replyBarText').textContent='Membalas '+replyingTo.name+': '+replyingTo.text;
+}
+$('replyCancelBtn').onclick=()=>{replyingTo=null;updateReplyBar();};
+function chatAppend(m){ // m {id,name,avatar,text,replyTo,me}
+  if(chatMsgs.has(m.id))return;
+  chatMsgs.set(m.id,m);
+  if(chatMsgs.size>200){const first=chatMsgs.keys().next().value;chatMsgs.delete(first);}
+  const wrap=document.createElement('div');wrap.className='cmsg'+(m.me?' me':'');
+  const img=document.createElement('img');img.src=avatarSrc(m.avatar);img.alt='';
+  const bub=document.createElement('div');bub.className='cbub';
+  const nm=document.createElement('div');nm.className='cname';nm.textContent=m.name;
+  bub.appendChild(nm);
+  if(m.replyTo){
+    const q=document.createElement('div');q.className='cquote';
+    q.textContent=m.replyTo.name+': '+m.replyTo.text;bub.appendChild(q);
+  }
+  const tx=document.createElement('div');tx.className='ctext';tx.textContent=m.text;bub.appendChild(tx);
+  const rb=document.createElement('button');rb.type='button';rb.className='creplyBtn';rb.textContent='Balas';
+  rb.onclick=()=>{replyingTo={id:m.id,name:m.name,text:m.text.slice(0,120)};updateReplyBar();$('chatIn').focus();};
+  bub.appendChild(rb);
+  wrap.appendChild(img);wrap.appendChild(bub);
+  const box=$('chatMsgs');box.appendChild(wrap);box.scrollTop=box.scrollHeight;
+  if(!m.me&&!$('chatPanel').classList.contains('open')){chatUnread++;updateChatBadge();}
+}
+function chatSystem(t){
+  const d=document.createElement('div');d.className='csys';d.textContent=t;
+  const box=$('chatMsgs');box.appendChild(d);box.scrollTop=box.scrollHeight;
+}
+function sendChat(){
+  const text=secSanitizeChat($('chatIn').value);
+  if(!text)return;
+  const now=Date.now();
+  if(now-lastChatSentAt<600){toast('Jangan spam chat ya');return;}
+  lastChatSentAt=now;
+  $('chatIn').value='';
+  const m={id:randomHex(8),name:myName(),avatar:profile?profile.avatar:'preset:0',
+           text,replyTo:replyingTo,me:true};
+  replyingTo=null;updateReplyBar();
+  chatAppend(m);
+  if(mode==='online'&&conn&&conn.open)
+    conn.send({t:'chat',id:m.id,text:m.text,
+      replyTo:m.replyTo?{id:m.replyTo.id,name:m.replyTo.name,text:m.replyTo.text}:null});
+  else if(mode==='bot')botChatReply(m);
+  else chatSystem('Chat aktif saat main lawan bot atau di room online.');
+}
+$('chatSend').onclick=sendChat;
+$('chatIn').addEventListener('keydown',e=>{if(e.key==='Enter')sendChat();e.stopPropagation();});
+$('chatIn').addEventListener('keyup',e=>e.stopPropagation());
+$('chatBtn').onclick=()=>{
+  $('chatPanel').classList.add('open');chatUnread=0;updateChatBadge();
+  const box=$('chatMsgs');box.scrollTop=box.scrollHeight;
+};
+$('chatCloseBtn').onclick=()=>$('chatPanel').classList.remove('open');
+function receiveChat(d,senderName,senderAvatar){
+  if(!limitChatIn(Date.now()))return;
+  const v=secValidateChat(d);if(!v)return;
+  let replyTo=v.replyTo;
+  if(replyTo&&chatMsgs.has(replyTo.id)){ // kutipan asli dari riwayat lokal, anti kutipan palsu
+    const orig=chatMsgs.get(replyTo.id);
+    replyTo={id:orig.id,name:orig.name,text:orig.text.slice(0,120)};
+  }
+  chatAppend({id:v.id,name:senderName,avatar:senderAvatar,text:v.text,replyTo,me:false});
+}
+const BOT_CHAT=[
+  ['halo|hai|hello|p\b','Halo juga! Siap break?'],
+  ['bagus|nice|mantap|keren|gg','Makasih! Kamu juga jago.'],
+  ['maaf|sorry','Santai aja, lanjut!'],
+  ['menang|kalah','Belum selesai, bola 8 yang menentukan!'],
+  ['cepat|lama','Sabar, aku mikir sudutnya dulu.'],
+  ['bot','Iya aku bot, tapi jangan remehkan.'],
+];
+function botChatReply(userMsg){
+  const lower=userMsg.text.toLowerCase();
+  let reply=null;
+  for(const[pat,ans]of BOT_CHAT)if(new RegExp(pat).test(lower)){reply=ans;break;}
+  if(!reply){
+    const pool=['Hmm, menarik.','Fokus, giliranmu tuh.','Ayo, tunjukkan tembakan terbaikmu.','Meja ini seru juga ya.','Jangan sampai scratch ya!'];
+    reply=pool[Math.floor(Math.random()*pool.length)];
+  }
+  const quote=Math.random()<0.45?{id:userMsg.id,name:userMsg.name,text:userMsg.text.slice(0,120)}:null;
+  setTimeout(()=>{
+    if(mode!=='bot')return;
+    chatAppend({id:randomHex(8),name:G?G.names[1]:'Bot',avatar:'preset:3',text:reply,replyTo:quote,me:false});
+  },700+Math.random()*900);
+}
+
+$('nameIn').addEventListener('change',()=>{
+  const n=secSanitizeName($('nameIn').value);if(!n)return;
+  if(!profile)profile={id:randomHex(8),name:n,avatar:'preset:0'};
+  else profile.name=n;
+  saveProfile();
+});
+profile=loadProfile();
+if(profile){$('nameIn').value=profile.name;$('myAvatarImg').src=avatarSrc(profile.avatar);
+  playerAvatars[0]=profile.avatar;}
+else $('myAvatarImg').src=presetAvatarURI(0);
+renderOnlineList();
 initThree();
 newGame(['Pemain 1','Bot']);
 fitViewport();setTimeout(fitViewport,300);
