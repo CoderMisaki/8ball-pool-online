@@ -561,18 +561,31 @@ function joinRoom(){
 function cleanupPeer(){try{conn&&conn.close();}catch(e){}try{peer&&peer.destroy();}catch(e){}conn=null;peer=null;started=false;if(typeof presencePublish==='function')setTimeout(presencePublish,50);}
 const myName=()=>(profile&&profile.name)||secSanitizeName($('nameIn').value)||'Pemain';
 
-/* ================= INPUT ================= */
+/* ================= INPUT =================
+   Anti-jank: pointermove bisa ~120 event/detik di HP. Jalur drag bidik
+   relatif TIDAK boleh menyentuh layout (getBoundingClientRect/matchMedia)
+   atau mengalokasi objek Three.js per event — cukup akumulasi dx/dy lalu
+   terapkan sekali per frame (rAF). Rect + status portrait di-cache dan
+   di-invalidate saat resize/rotasi/fullscreen (fitCanvas/fitViewport);
+   objek raycast dipakai ulang. */
+const portraitMQ=window.matchMedia('(orientation:portrait) and (max-width:900px)');
+let cachedRect=null;
+function invalidateInputCache(){cachedRect=null;}
+if(portraitMQ.addEventListener)portraitMQ.addEventListener('change',invalidateInputCache);
+const _raycaster=(typeof THREE!=='undefined')?new THREE.Raycaster():null;
+const _feltPlane=(typeof THREE!=='undefined')?new THREE.Plane(new THREE.Vector3(0,1,0),0):null;
+const _hitPoint=(typeof THREE!=='undefined')?new THREE.Vector3():null;
+const _ndc={x:0,y:0};
 function canvasPos(e){
-  const r=canvas.getBoundingClientRect();
-  const portrait=window.matchMedia('(orientation:portrait) and (max-width:900px)').matches;
+  if(!cachedRect)cachedRect=canvas.getBoundingClientRect();
+  const r=cachedRect;
   let nx,ny;
-  if(portrait){nx=((e.clientY-r.top)/r.height)*2-1;ny=-(((r.right-e.clientX)/r.width)*2-1);}
+  if(portraitMQ.matches){nx=((e.clientY-r.top)/r.height)*2-1;ny=-(((r.right-e.clientX)/r.width)*2-1);}
   else{nx=((e.clientX-r.left)/r.width)*2-1;ny=-(((e.clientY-r.top)/r.height)*2-1);}
-  if(camera&&typeof THREE!=='undefined'){
-    const rc=new THREE.Raycaster();rc.setFromCamera({x:nx,y:ny},camera);
-    const plane=new THREE.Plane(new THREE.Vector3(0,1,0),0);
-    const hit=new THREE.Vector3();
-    if(rc.ray.intersectPlane(plane,hit))return{x:hit.x/S+500,y:hit.z/S+286};
+  if(camera&&_raycaster){
+    _ndc.x=nx;_ndc.y=ny;
+    _raycaster.setFromCamera(_ndc,camera);
+    if(_raycaster.ray.intersectPlane(_feltPlane,_hitPoint))return{x:_hitPoint.x/S+500,y:_hitPoint.z/S+286};
   }
   return{x:(nx+1)/2*W,y:(1-ny)/2*H};
 }
@@ -588,36 +601,63 @@ canvas.addEventListener('pointerdown',e=>{
   const p=canvasPos(e),c=cue();
   if(G.ballInHand&&Math.hypot(p.x-c.x,p.y-c.y)<46){draggingCue=true;return;}
   // mulai seret bidik relatif: tap biasa TIDAK mengubah arah
-  aimDrag={id:e.pointerId,lastX:e.clientX,lastY:e.clientY,moved:0};
+  aimDrag={id:e.pointerId,lastX:e.clientX,lastY:e.clientY,moved:0,pdx:0,pdy:0};
   try{canvas.setPointerCapture(e.pointerId);}catch(err){}
 });
-canvas.addEventListener('pointermove',e=>{
-  if(!myTurn()||charging)return;
-  const p=canvasPos(e),c=cue();
-  if(G.ballInHand&&draggingCue){
+// Coalesce pointermove ke satu penerapan per frame: event hanya mencatat
+// delta/koordinat terakhir (tanpa layout, tanpa alokasi), flushInput()
+// menerapkannya di rAF — atau segera saat pointerup/charge supaya tidak
+// ada gerakan yang hilang.
+let inputRaf=0,pendingPlace=null,pendingMouseAim=null;
+function scheduleInputFlush(){
+  if(!inputRaf)inputRaf=requestAnimationFrame(()=>{inputRaf=0;flushInput();});
+}
+function flushInput(){
+  if(aimDrag&&(aimDrag.pdx||aimDrag.pdy)){
+    aimAngle+=secAimDeltaAngle(aimDrag.pdx,aimDrag.pdy,portraitMQ.matches);
+    aimDrag.pdx=0;aimDrag.pdy=0;
+    sendAimThrottled();
+  }
+  if(pendingPlace&&G&&G.ballInHand&&draggingCue){
+    const p=canvasPos(pendingPlace),c=cue();
     c.x=c.px=Math.max(TABLE.x+R,Math.min(TABLE.x+TABLE.w-R,p.x));
     c.y=c.py=Math.max(TABLE.y+R,Math.min(TABLE.y+TABLE.h-R,p.y));
     const nowP=Date.now();
     if(mode==='online'&&conn&&conn.open&&nowP-lastPlaceSent>33){lastPlaceSent=nowP;conn.send({t:'place',x:c.x,y:c.y});}
-    return;
   }
+  pendingPlace=null;
+  if(pendingMouseAim&&myTurn()&&!charging){
+    const p=canvasPos(pendingMouseAim),c=cue();
+    aimAngle=Math.atan2(p.y-c.y,p.x-c.x);
+    sendAimThrottled();
+  }
+  pendingMouseAim=null;
+}
+canvas.addEventListener('pointermove',e=>{
+  if(!myTurn()||charging)return;
+  // 1) drag bidik relatif: jalur terpanas — hanya delta, nol layout/alokasi
   if(aimDrag&&e.pointerId===aimDrag.id&&e.buttons){
     const dx=e.clientX-aimDrag.lastX,dy=e.clientY-aimDrag.lastY;
     aimDrag.lastX=e.clientX;aimDrag.lastY=e.clientY;
     aimDrag.moved+=Math.abs(dx)+Math.abs(dy);
-    const portrait=window.matchMedia('(orientation:portrait) and (max-width:900px)').matches;
-    aimAngle+=secAimDeltaAngle(dx,dy,portrait);
-    sendAimThrottled();
+    aimDrag.pdx+=dx;aimDrag.pdy+=dy;
+    scheduleInputFlush();
     return;
   }
-  // mouse desktop tanpa tombol: bidik mengikuti kursor (bukan tap sentuh)
+  // 2) geser bola putih (ball-in-hand): simpan koordinat terakhir saja
+  if(G.ballInHand&&draggingCue){
+    pendingPlace={clientX:e.clientX,clientY:e.clientY};
+    scheduleInputFlush();
+    return;
+  }
+  // 3) mouse desktop tanpa tombol: bidik mengikuti kursor (bukan tap sentuh)
   if(e.pointerType==='mouse'&&!e.buttons){
-    aimAngle=Math.atan2(p.y-c.y,p.x-c.x);
-    sendAimThrottled();
+    pendingMouseAim={clientX:e.clientX,clientY:e.clientY};
+    scheduleInputFlush();
   }
 });
-window.addEventListener('pointerup',()=>{draggingCue=false;aimDrag=null;});
-window.addEventListener('pointercancel',()=>{draggingCue=false;aimDrag=null;});
+window.addEventListener('pointerup',()=>{flushInput();draggingCue=false;aimDrag=null;});
+window.addEventListener('pointercancel',()=>{flushInput();draggingCue=false;aimDrag=null;});
 document.addEventListener('keydown',e=>{
   if(e.target&&/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
   if(!myTurn())return;
@@ -626,7 +666,7 @@ document.addEventListener('keydown',e=>{
   if(e.key===' '&&!charging){e.preventDefault();startCharge();}
 });
 document.addEventListener('keyup',e=>{if(e.key===' ')releaseCharge();});
-function startCharge(){if(!myTurn()||charging)return;initAudio();charging=true;chargeStart=performance.now();sb.classList.add('charging');}
+function startCharge(){flushInput();if(!myTurn()||charging)return;initAudio();charging=true;chargeStart=performance.now();sb.classList.add('charging');}
 function releaseCharge(){
   if(!charging)return;charging=false;sb.classList.remove('charging');$('powerWrap').classList.remove('full');
   const pw=Math.max(0.06,power);power=0;$('powerFill').style.height='0%';
@@ -890,7 +930,7 @@ function projectToStage(x,y){
   if(!camera)return null;
   const v=new THREE.Vector3(wx(x),0.15,wz(y)).project(camera);
   const stage=$('stage'),cr=canvas.getBoundingClientRect(),sr=stage.getBoundingClientRect();
-  const portrait=window.matchMedia('(orientation:portrait) and (max-width:900px)').matches;
+  const portrait=portraitMQ.matches;
   let px=(v.x*0.5+0.5)*cr.width,py=(-v.y*0.5+0.5)*cr.height;
   if(portrait){const t=px;px=cr.height-py;py=t;
     return{x:(cr.left-sr.left)+px,y:(cr.top-sr.top)+py};}
@@ -920,6 +960,7 @@ function fxWipe(){
   setTimeout(()=>w.classList.remove('go'),950);
 }
 function fitCanvas(){
+  invalidateInputCache();
   const stage=$('stage');
   const aw=stage.clientWidth,ah=stage.clientHeight;
   const scale=Math.min(aw/W,ah/H);
@@ -927,6 +968,7 @@ function fitCanvas(){
   if(renderer){renderer.setPixelRatio(quality.pr);renderer.setSize(W*scale,H*scale,false);}
 }
 function fitViewport(){
+  invalidateInputCache();
   const vv=window.visualViewport;
   const w=Math.round(vv?vv.width:window.innerWidth),h=Math.round(vv?vv.height:window.innerHeight);
   document.documentElement.style.setProperty('--appW',w+'px');
@@ -965,9 +1007,9 @@ function draw(alpha){
     }
     bm.lastX=X;bm.lastZ=Z;
   }
-  // sparkle
+  // sparkle (dilewati saat drag bidik: hemat frame untuk aim mulus)
   const t=performance.now()/1000;
-  for(const sp of sparkles){
+  for(const sp of sparkles){if(aimDrag)break;
     const b=balls[sp.userData.ball];
     if(!b||!b.alive){sp.material.opacity=0;continue;}
     const p=pos(b),tw=Math.max(0,Math.sin(t*2.6+sp.userData.phase));
@@ -1010,7 +1052,7 @@ function draw(alpha){
   renderer.render(scene,camera);
   // kualitas adaptif: jaga 60fps HP
   frameCount++;
-  if(frameCount%90===0){
+  if(frameCount%30===0){
     if(frameEMA>21&&quality.pr>1){quality.pr=Math.max(1,quality.pr-0.35);fitCanvas();}
     else if(frameEMA>26&&quality.shadow){quality.shadow=false;renderer.shadowMap.enabled=false;
       scene.traverse(o=>{if(o.material)o.material.needsUpdate=true;});}
